@@ -8,10 +8,22 @@ import UniformTypeIdentifiers
 
 struct ContentView: View {
     @StateObject private var model = AppModel()
+    @StateObject private var net = NetworkMonitor()
 
     var body: some View {
         NavigationView {
             Form {
+                Section("5G 类型（SA / NSA）") {
+                    ForEach(net.lines, id: \.self) { line in
+                        Text(line)
+                            .font(.footnote)
+                            .textSelection(.enabled)
+                    }
+                    Text(net.summary)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+
                 Section {
                     Picker("模式", selection: $model.mode) {
                         Text("一键锁定").tag(0)
@@ -121,6 +133,10 @@ struct ContentView: View {
         .onAppear {
             model.startLogger()
             model.refresh()
+            net.start()
+        }
+        .onDisappear {
+            net.stop()
         }
     }
 }
