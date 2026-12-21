@@ -22,7 +22,11 @@ enum Diagnostics {
             return out
         }
 
-        let ok = LockEngine.grant(prefsDir, log: log)
+        var ok = LockEngine.grant(prefsDir, log: log)
+        if !ok {
+            out.append("直授 Preferences 失败 → 改授父目录 /private/var/mobile/Library")
+            ok = LockEngine.grant("/private/var/mobile/Library", log: log)
+        }
         out.append("grant(Preferences) → \(ok)")
 
         let fm = FileManager.default

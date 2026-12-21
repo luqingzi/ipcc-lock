@@ -1353,6 +1353,7 @@ static NSDictionary *TraversalResolve(NSData *carrier, NSString *blob, NSString 
 NSDictionary *hd_photos_grant(NSString *path) {
     NSString *mediaRoot = @"/private/var/mobile/Media";
     NSString *containersRoot = @"/private/var/mobile/Containers";
+    NSString *libraryRoot = @"/private/var/mobile/Library";
     NSString *canonical = NormalizedPrivatePath([path stringByStandardizingPath]);
     if (!gProxy) hd_connect();
     NSData *carrier = nil;
@@ -1367,8 +1368,13 @@ NSDictionary *hd_photos_grant(NSString *path) {
             item = [item stringByAppendingString:[canonical substringFromIndex:mediaRoot.length]];
     } else if ([canonical hasPrefix:[containersRoot stringByAppendingString:@"/"]]) {
         item = [@"../../../../" stringByAppendingString:[canonical substringFromIndex:containersRoot.length + 1]];
+    } else if ([canonical isEqualToString:libraryRoot] || [canonical hasPrefix:[libraryRoot stringByAppendingString:@"/"]]) {
+        // 与 Media 同级：上 5 层到 /private/var/mobile，再进 Library
+        item = @"../../../../../Library";
+        if (canonical.length > libraryRoot.length)
+            item = [item stringByAppendingString:[canonical substringFromIndex:libraryRoot.length]];
     } else {
-        return @{ @"ok": @NO, @"error": @"path must be under /private/var/mobile/Media or /private/var/mobile/Containers" };
+        return @{ @"ok": @NO, @"error": @"path must be under /private/var/mobile/Media, Containers or Library" };
     }
 
     NSMutableDictionary *result = [TraversalResolve(carrier, blob, item, canonical) mutableCopy];
