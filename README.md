@@ -7,6 +7,7 @@
 - 沙盒逃逸来自 [hotd0g](https://github.com/lostfnm/hotd0g)（© 2026 Simon Münch / lostfnm，GPL-3.0）。**v2.0 起把打过补丁的 `Hotd0gShim.{h,m}` 直接放进本仓库**（`IPCCLock/`），构建时不再从上游拉取。
 - 锁定流程按 LockIPCC27 的 7 步对齐（Carrier Bundles / BundleLinks / Overlay / QPE/Default.bundle）。
 - 图标：v2.0 新增 App 图标（`IPCCLock/Assets.xcassets`，1024×1024 PNG，无透明、无圆角）。
+- v2.7：v2.6 证实 wireless 的 lasd*.db 能直接 open 读（SQLite 头）→ 恢复 SQLite dump（表名、行数、前 10 行）。
 - v2.6：修 v2.5 诊断在试读 wireless 时闪退（去掉了这段里的 SQLite 打开）；诊断结果同时写进「日志」，诊断标题改为显示版本号。
 - v2.5：wireless 的 grant 失败后仍直接 `open()` 试读那几个文件并打 errno（lstat 过得去，看看 read 行不行）。
 - v2.4：wireless 目录改走 photos 穿越（fid 的 token 能 grant 但列不了目录）→ 列 `/private/var/wireless/Library` 并试读 CommCenter 点名的 `LASD/lasdnr.db` 等 6 个 sqlite 库与 `CommCenter.KeepAlive.Enabled`；偏好筛选加上 lasd / regulatory / baseband；锁树前先清 uchg（修「chmod 0555 failed」导致的一键锁定失败）。

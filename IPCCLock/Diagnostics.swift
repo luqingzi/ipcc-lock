@@ -90,6 +90,9 @@ enum Diagnostics {
             let raw = tryReadRaw(f)
             out.append("\(f): 直接 open → " + raw)
             log("[diag] \(f): 直接 open → \(raw)")
+            if f.hasSuffix(".db") && raw.hasPrefix("open 成功") {
+                dumpSQLite(f, out: &out)
+            }
         }
         return out
     }
@@ -196,6 +199,13 @@ enum Diagnostics {
         }
         out.append("\(path): sqlite \(tables.count) 表 → \(tables.prefix(20).joined(separator: ", "))")
         for t in tables.prefix(12) {
+            var cq: OpaquePointer?
+            if sqlite3_prepare_v2(db, "SELECT COUNT(*) FROM \"\(t)\"", -1, &cq, nil) == SQLITE_OK, let cq = cq {
+                if sqlite3_step(cq) == SQLITE_ROW {
+                    out.append("  \(t): \(sqlite3_column_int64(cq, 0)) 行")
+                }
+                sqlite3_finalize(cq)
+            }
             var q: OpaquePointer?
             let sql = "SELECT * FROM \"\(t)\" LIMIT 10"
             guard sqlite3_prepare_v2(db, sql, -1, &q, nil) == SQLITE_OK, let q = q else { continue }
