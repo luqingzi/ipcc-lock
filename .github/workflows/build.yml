@@ -1,0 +1,72 @@
+name: Build IPCCLock
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Decode x80 resources (lzma+base64)
+        run: |
+          python3 - <<'EOF'
+          import base64, lzma, tarfile
+          data = base64.b64decode(open('Resources/x80.tar.xz.b64', 'rb').read())
+          raw = lzma.decompress(data)
+          open('/tmp/x80.tar', 'wb').write(raw)
+          with tarfile.open('/tmp/x80.tar') as t:
+              t.extractall('Resources')
+          EOF
+          ls -la Resources/x80
+
+      - name: Fetch hotd0g shim (pinned)
+        run: |
+          SHA=74196365492f8c1132587869b60984aa7f8ab978
+          for f in Hotd0gShim.h Hotd0gShim.m; do
+            curl -sSL -H "Accept: application/vnd.github.raw" \
+              "https://api.github.com/repos/lostfnm/hotd0g/contents/poc/hotd0g/$f?ref=$SHA" \
+              -o "IPCCLock/$f"
+          done
+          wc -c IPCCLock/Hotd0gShim.h IPCCLock/Hotd0gShim.m
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Build (unsigned)
+        run: |
+          set -o pipefail
+          xcodebuild -project IPCCLock.xcodeproj \
+            -scheme IPCCLock \
+            -sdk iphoneos \
+            -configuration Release \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            build
+
+      - name: Package IPA
+        run: |
+          mkdir -p dist/Payload
+          cp -R build/Build/Products/Release-iphoneos/IPCCLock.app dist/Payload/
+          cd dist
+          zip -qry IPCCLock.ipa Payload
+          mkdir -p ../artifacts
+          cp IPCCLock.ipa ../artifacts/IPCCLock.ipa
+          ls -la ../artifacts
+
+      - name: Commit IPA to artifacts/
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add artifacts/IPCCLock.ipa
+          git diff --cached --quiet || git commit -m "build: IPCCLock.ipa $(date -u +%Y%m%d-%H%M%S)"
+          git push
