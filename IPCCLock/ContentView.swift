@@ -91,7 +91,7 @@ struct ContentView: View {
                     }
                 }
 
-                Section("诊断（v2.2）") {
+                Section("诊断（v2.3）") {
                     Button {
                         model.diagPrefs()
                     } label: {

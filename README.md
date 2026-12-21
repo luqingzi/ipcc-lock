@@ -7,6 +7,7 @@
 - 沙盒逃逸来自 [hotd0g](https://github.com/lostfnm/hotd0g)（© 2026 Simon Münch / lostfnm，GPL-3.0）。**v2.0 起把打过补丁的 `Hotd0gShim.{h,m}` 直接放进本仓库**（`IPCCLock/`），构建时不再从上游拉取。
 - 锁定流程按 LockIPCC27 的 7 步对齐（Carrier Bundles / BundleLinks / Overlay / QPE/Default.bundle）。
 - 图标：v2.0 新增 App 图标（`IPCCLock/Assets.xcassets`，1024×1024 PNG，无透明、无圆角）。
+- v2.3：`hd_photos_grant` 的穿越放开到任意 `/private/var/` 路径（mobile 上 5 层、其它上 6 层）；「读 CommCenter 偏好」改成把 `com.apple.commcenter.shared.plist` / `com.apple.TelephonyUtilities.plist` 的全部键值 dump 出来，并试读 `/private/var/wireless/Library(/Preferences)`。
 - v2.2.1：hotd0g 的 `hd_photos_grant` 加 `/private/var/mobile/Library` 分支（与 Media 一样上 5 层穿越，`../../../../../Library`），修 Preferences 授权 errno 1；「读 CommCenter 偏好」直授失败时会改授父目录 `/private/var/mobile/Library` 再读。
 - v2.2：新增「诊断」区——① 借 hotd0g 的授权读 `/private/var/mobile/Library/Preferences` 里 CommCenter 的偏好（挑 5G/SA/standalone 相关键）；② 探测 CommCenter 的 XPC 服务（`com.apple.commcenter.mobile-helper-rest` 等）沙盒是否能连。纯只读，不改任何配置。
 - v2.1：首页顶部新增「5G 类型（SA / NSA）」——用 CoreTelephony 读当前每条线路的无线接入技术，「5G SA（独立组网 · 真 5G）」/「5G NSA（非独立组网 · 假 5G）」/「4G LTE」等，每 2 秒自动刷新。

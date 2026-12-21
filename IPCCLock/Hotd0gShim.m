@@ -1373,8 +1373,18 @@ NSDictionary *hd_photos_grant(NSString *path) {
         item = @"../../../../../Library";
         if (canonical.length > libraryRoot.length)
             item = [item stringByAppendingString:[canonical substringFromIndex:libraryRoot.length]];
+    } else if ([canonical hasPrefix:@"/private/var/"]) {
+        // v2.3：任意 /private/var 下的路径（mobile 上 5 层，其他上 6 层）
+        NSString *afterVar = [canonical substringFromIndex:@"/private/var/".length];
+        if ([afterVar hasPrefix:@"mobile/"]) {
+            item = [@"../../../../../" stringByAppendingString:[afterVar substringFromIndex:@"mobile/".length]];
+        } else if ([afterVar isEqualToString:@"mobile"]) {
+            item = @"../../../../../";
+        } else {
+            item = [@"../../../../../../" stringByAppendingString:afterVar];
+        }
     } else {
-        return @{ @"ok": @NO, @"error": @"path must be under /private/var/mobile/Media, Containers or Library" };
+        return @{ @"ok": @NO, @"error": @"path must be under /private/var/mobile/Media, Containers, Library or /private/var" };
     }
 
     NSMutableDictionary *result = [TraversalResolve(carrier, blob, item, canonical) mutableCopy];

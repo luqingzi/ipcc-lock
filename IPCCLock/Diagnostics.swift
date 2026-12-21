@@ -41,31 +41,49 @@ enum Diagnostics {
         out.append("Preferences 里 commcenter/cellular/telephony 相关：\(hit.count) 个")
         for n in hit.prefix(24) { out.append("  " + n) }
 
-        for n in hit.filter({ $0.lowercased().contains("commcenter") }).prefix(3) {
-            let p = prefsDir + "/" + n
-            guard let d = try? Data(contentsOf: URL(fileURLWithPath: p)) else {
-                out.append("\(n): 读失败（errno \(errno)）")
-                continue
+        for n in hit {
+            let l = n.lowercased()
+            if l.contains("commcenter") || l.contains("telephonyutilities") {
+                dump(prefsDir + "/" + n, tag: n, out: &out)
             }
-            guard let obj = try? PropertyListSerialization.propertyList(from: d, options: [], format: nil) else {
-                out.append("\(n): 非 plist，\(d.count) 字节")
-                continue
-            }
-            out.append("\(n): \(d.count) 字节")
-            if let dict = obj as? [String: Any] {
-                out.append("  顶层键 \(dict.count) 个")
-                for (k, v) in dict.sorted(by: { $0.key < $1.key }) {
-                    let lk = k.lowercased()
-                    if lk.contains("5g") || lk.contains("standalone") || lk.contains("sa_")
-                        || lk.contains("_sa") || lk.contains("nr_") || lk.contains("rat") {
-                        out.append("  \(k) = \(preview(v))")
-                    }
-                }
-            } else {
-                out.append("  顶层类型 \(type(of: obj))")
+        }
+
+        // v2.3：/private/var/wireless 也是 CommCenter 的地盘，试穿一下
+        for w in ["/private/var/wireless/Library/Preferences", "/private/var/wireless/Library"] {
+            let g = LockEngine.grant(w, log: log)
+            out.append("grant(\(w)) → \(g)")
+            guard g, let ws = try? fm.contentsOfDirectory(atPath: w) else { continue }
+            out.append("\(w): \(ws.count) 个条目")
+            for n in ws.sorted() where n.lowercased().contains("commcenter") || n.lowercased().contains("carrier")
+                || n.lowercased().contains("telephon") || n.lowercased().contains("cellular") {
+                dump(w + "/" + n, tag: "W/\(n)", out: &out)
             }
         }
         return out
+    }
+
+    static func dump(_ path: String, tag: String, out: inout [String]) {
+        guard let d = try? Data(contentsOf: URL(fileURLWithPath: path)) else {
+            out.append("\(tag): 读失败（errno \(errno)）")
+            return
+        }
+        guard let obj = try? PropertyListSerialization.propertyList(from: d, options: [], format: nil) else {
+            out.append("\(tag): 非 plist，\(d.count) 字节")
+            return
+        }
+        if let dict = obj as? [String: Any] {
+            out.append("\(tag): \(d.count)B 字典 \(dict.count) 键")
+            for (k, v) in dict.sorted(by: { $0.key < $1.key }).prefix(80) {
+                out.append("  \(k) = \(preview(v, limit: 260))")
+            }
+        } else if let arr = obj as? [Any] {
+            out.append("\(tag): \(d.count)B 数组 \(arr.count) 项")
+            for (i, v) in arr.prefix(30).enumerated() {
+                out.append("  [\(i)] = \(preview(v, limit: 200))")
+            }
+        } else {
+            out.append("\(tag): \(d.count)B \(preview(obj))")
+        }
     }
 
     static func preview(_ v: Any, limit: Int = 180) -> String {
