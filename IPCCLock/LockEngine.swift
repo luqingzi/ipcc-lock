@@ -104,6 +104,13 @@ enum LockEngine {
         return false
     }
 
+    /// 只走 photos 穿越（v2.4：fid 的 token 能读单文件但列不了目录时用）
+    static func grantPhotos(_ path: String, log: (String) -> Void) -> Bool {
+        if okDict(hd_photos_grant(path)) { log("grant(photos) ok: \(path)"); return true }
+        log("grant(photos) failed: \(path)")
+        return false
+    }
+
     static func connect(log: (String) -> Void) -> Bool {
         if okDict(hd_connect()) { log("hotd0g connected"); return true }
         log("hotd0g connect failed")
@@ -417,6 +424,7 @@ enum LockEngine {
         let paths = allPaths()
         var ok = true
         for p in paths.reversed() {
+            try? fm.setAttributes([.immutable: false], ofItemAtPath: p)
             do {
                 try fm.setAttributes([.posixPermissions: NSNumber(value: 0o555)], ofItemAtPath: p)
             } catch { ok = false; log("chmod 0555 failed: \(p)") }

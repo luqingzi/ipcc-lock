@@ -8,6 +8,7 @@
 //
 
 import Foundation
+import SQLite3
 
 enum Diagnostics {
 
@@ -37,26 +38,62 @@ enum Diagnostics {
         let hit = names.filter {
             let l = $0.lowercased()
             return l.contains("commcenter") || l.contains("cellular") || l.contains("telephony")
+                || l.contains("lasd") || l.contains("regulatory") || l.contains("baseband")
         }.sorted()
         out.append("Preferences 里 commcenter/cellular/telephony 相关：\(hit.count) 个")
         for n in hit.prefix(24) { out.append("  " + n) }
 
         for n in hit {
             let l = n.lowercased()
-            if l.contains("commcenter") || l.contains("telephonyutilities") {
+            if l.contains("commcenter") || l.contains("telephonyutilities") || l.contains("lasd")
+                || l.contains("regulatory") || l.contains("baseband") {
                 dump(prefsDir + "/" + n, tag: n, out: &out)
             }
         }
 
-        // v2.3：/private/var/wireless 也是 CommCenter 的地盘，试穿一下
+        // v2.4：v2.3 用 grant(fid) 拿到了但列不了目录 → 改走 photos 穿越再试
         for w in ["/private/var/wireless/Library/Preferences", "/private/var/wireless/Library"] {
             let g = LockEngine.grant(w, log: log)
+            var names: [String]? = g ? (try? fm.contentsOfDirectory(atPath: w)) : nil
+            if names == nil {
+                let p = LockEngine.grantPhotos(w, log: log)
+                out.append("grant-photos(\(w)) → \(p)")
+                if p { names = try? fm.contentsOfDirectory(atPath: w) }
+            }
             out.append("grant(\(w)) → \(g)")
-            guard g, let ws = try? fm.contentsOfDirectory(atPath: w) else { continue }
+            guard let ws = names else {
+                out.append("\(w): 列目录失败（errno \(errno)）")
+                continue
+            }
             out.append("\(w): \(ws.count) 个条目")
+            for n in ws.sorted() { out.append("  · " + n) }
             for n in ws.sorted() where n.lowercased().contains("commcenter") || n.lowercased().contains("carrier")
                 || n.lowercased().contains("telephon") || n.lowercased().contains("cellular") {
                 dump(w + "/" + n, tag: "W/\(n)", out: &out)
+            }
+        }
+
+        // v2.4：CommCenter 字符串里点名的无线目录文件，逐个试读
+        let wFiles = [
+            "/private/var/wireless/Library/CommCenter.KeepAlive.Enabled",
+            "/private/var/wireless/Library/LASD/lasdnr.db",
+            "/private/var/wireless/Library/LASD/lasdlte.db",
+            "/private/var/wireless/Library/LASD/lasdgsm.db",
+            "/private/var/wireless/Library/LASD/lasdumts.db",
+            "/private/var/wireless/Library/LASD/lasdcdma.db",
+            "/private/var/wireless/Library/LASD/lasdscdma.db"
+        ]
+        for f in wFiles {
+            let g = LockEngine.grant(f, log: log) || LockEngine.grantPhotos(f, log: log)
+            guard g else { out.append("\(f): grant 失败"); continue }
+            if !fm.fileExists(atPath: f) { out.append("\(f): 不存在"); continue }
+            if f.hasSuffix(".db") {
+                dumpSQLite(f, out: &out)
+            } else if let d = try? Data(contentsOf: URL(fileURLWithPath: f)) {
+                let txt = String(data: d, encoding: .utf8) ?? ""
+                out.append("\(f): \(d.count)B · \(preview(txt, limit: 120))")
+            } else {
+                out.append("\(f): 读失败（errno \(errno)）")
             }
         }
         return out
@@ -129,5 +166,44 @@ enum Diagnostics {
             log("[diag] \(svc) → \(kind.isEmpty ? stage : kind) \(err)")
         }
         return out
+    }
+
+    // MARK: - SQLite（LASD 的 NR / LTE 库）
+
+    static func dumpSQLite(_ path: String, out: inout [String]) {
+        var db: OpaquePointer?
+        guard sqlite3_open_v2(path, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK, let db = db else {
+            out.append("\(path): sqlite 打开失败")
+            if db != nil { sqlite3_close(db) }
+            return
+        }
+        defer { sqlite3_close(db) }
+        var st: OpaquePointer?
+        var tables: [String] = []
+        if sqlite3_prepare_v2(db, "SELECT name FROM sqlite_master WHERE type='table'", -1, &st, nil) == SQLITE_OK,
+           let st = st {
+            while sqlite3_step(st) == SQLITE_ROW {
+                if let c = sqlite3_column_text(st, 0) { tables.append(String(cString: c)) }
+            }
+            sqlite3_finalize(st)
+        }
+        out.append("\(path): sqlite \(tables.count) 表 → \(tables.prefix(20).joined(separator: ", "))")
+        for t in tables.prefix(12) {
+            var q: OpaquePointer?
+            let sql = "SELECT * FROM \"\(t)\" LIMIT 10"
+            guard sqlite3_prepare_v2(db, sql, -1, &q, nil) == SQLITE_OK, let q = q else { continue }
+            let n = sqlite3_column_count(q)
+            var row = 0
+            while sqlite3_step(q) == SQLITE_ROW {
+                var cells: [String] = []
+                for i in 0..<n {
+                    if let c = sqlite3_column_text(q, i) { cells.append(String(cString: c)) } else { cells.append("∅") }
+                }
+                out.append("  \(t)[\(row)] \(String(cells.joined(separator: " | ").prefix(220)))")
+                row += 1
+            }
+            sqlite3_finalize(q)
+            if row == 0 { out.append("  \(t): 空表") }
+        }
     }
 }
