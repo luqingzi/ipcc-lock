@@ -85,8 +85,9 @@ enum Diagnostics {
         ]
         for f in wFiles {
             let g = LockEngine.grant(f, log: log) || LockEngine.grantPhotos(f, log: log)
-            guard g else { out.append("\(f): grant 失败"); continue }
+            if !g { out.append("\(f): grant 失败（仍试直接读）") }
             if !fm.fileExists(atPath: f) { out.append("\(f): 不存在"); continue }
+            out.append("\(f): 直接 open → " + tryReadRaw(f))
             if f.hasSuffix(".db") {
                 dumpSQLite(f, out: &out)
             } else if let d = try? Data(contentsOf: URL(fileURLWithPath: f)) {
@@ -166,6 +167,18 @@ enum Diagnostics {
             log("[diag] \(svc) → \(kind.isEmpty ? stage : kind) \(err)")
         }
         return out
+    }
+
+    // MARK: - 直读（绕过 grant 的失败，看 POSIX open 到底给不给）
+
+    static func tryReadRaw(_ path: String) -> String {
+        let fd = open(path, O_RDONLY)
+        if fd < 0 { return "open 失败 errno \(errno)" }
+        defer { close(fd) }
+        var buf = [UInt8](repeating: 0, count: 16)
+        let n = read(fd, &buf, 16)
+        if n < 0 { return "read 失败 errno \(errno)" }
+        return "open 成功，read \(n) 字节: " + buf.prefix(Int(n)).map { String(format: "%02x", $0) }.joined()
     }
 
     // MARK: - SQLite（LASD 的 NR / LTE 库）
