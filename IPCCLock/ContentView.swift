@@ -91,7 +91,7 @@ struct ContentView: View {
                     }
                 }
 
-                Section("诊断（v2.3）") {
+                Section("诊断（v\(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?")）") {
                     Button {
                         model.diagPrefs()
                     } label: {

@@ -87,15 +87,9 @@ enum Diagnostics {
             let g = LockEngine.grant(f, log: log) || LockEngine.grantPhotos(f, log: log)
             if !g { out.append("\(f): grant 失败（仍试直接读）") }
             if !fm.fileExists(atPath: f) { out.append("\(f): 不存在"); continue }
-            out.append("\(f): 直接 open → " + tryReadRaw(f))
-            if f.hasSuffix(".db") {
-                dumpSQLite(f, out: &out)
-            } else if let d = try? Data(contentsOf: URL(fileURLWithPath: f)) {
-                let txt = String(data: d, encoding: .utf8) ?? ""
-                out.append("\(f): \(d.count)B · \(preview(txt, limit: 120))")
-            } else {
-                out.append("\(f): 读失败（errno \(errno)）")
-            }
+            let raw = tryReadRaw(f)
+            out.append("\(f): 直接 open → " + raw)
+            log("[diag] \(f): 直接 open → \(raw)")
         }
         return out
     }

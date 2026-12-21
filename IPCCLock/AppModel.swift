@@ -96,6 +96,7 @@ final class AppModel: ObservableObject {
             guard let self = self else { return }
             self.append("=== 诊断：读 CommCenter 偏好 ===")
             let lines = Diagnostics.commCenterPrefs { self.append($0) }
+            for l in lines { self.append(l) }
             DispatchQueue.main.async { self.diagLines = lines }
         }
     }
@@ -105,6 +106,7 @@ final class AppModel: ObservableObject {
             guard let self = self else { return }
             self.append("=== 诊断：试连 CommCenter XPC ===")
             let lines = Diagnostics.probeXPC { self.append($0) }
+            for l in lines { self.append(l) }
             DispatchQueue.main.async { self.diagLines = lines }
         }
     }
