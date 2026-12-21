@@ -1,0 +1,119 @@
+//
+//  ContentView.swift
+//  IPCCLock
+//
+
+import SwiftUI
+import UniformTypeIdentifiers
+
+struct ContentView: View {
+    @StateObject private var model = AppModel()
+
+    var body: some View {
+        NavigationView {
+            Form {
+                Section {
+                    Picker("模式", selection: $model.mode) {
+                        Text("一键锁定").tag(0)
+                        Text("手动替换").tag(1)
+                    }
+                    .pickerStyle(.segmented)
+                }
+
+                Section("卡槽") {
+                    Picker("卡槽", selection: $model.slot) {
+                        Text("卡 1").tag(1)
+                        Text("卡 2").tag(2)
+                    }
+                    .pickerStyle(.segmented)
+                }
+
+                Section("运营商") {
+                    Picker("运营商", selection: $model.carrierIndex) {
+                        Text("自动检测").tag(0)
+                        ForEach(0..<LockEngine.carrierOptions.count, id: \.self) { i in
+                            Text(LockEngine.carrierOptions[i].title).tag(i + 1)
+                        }
+                    }
+                }
+
+                if model.mode == 0 {
+                    Section {
+                        Button {
+                            model.autoLock()
+                        } label: {
+                            Label("一键开启锁定", systemImage: "lock.fill")
+                        }
+                        .disabled(model.busy)
+                    }
+                } else {
+                    Section("手动替换") {
+                        Button {
+                            model.showPicker = true
+                        } label: {
+                            Label("选择文件或 .bundle 文件夹…", systemImage: "folder")
+                        }
+                        ForEach(model.picked, id: \.self) { url in
+                            Text(url.lastPathComponent).font(.caption)
+                        }
+                        Button {
+                            model.manualLock()
+                        } label: {
+                            Label("替换并锁定", systemImage: "lock.fill")
+                        }
+                        .disabled(model.busy || model.picked.isEmpty)
+                    }
+                }
+
+                Section("操作") {
+                    Button {
+                        model.unlock()
+                    } label: {
+                        Label("解锁（恢复写入权限）", systemImage: "lock.open")
+                    }
+                    .disabled(model.busy)
+                    Button {
+                        model.refresh()
+                    } label: {
+                        Label("刷新状态", systemImage: "arrow.clockwise")
+                    }
+                }
+
+                Section("状态") {
+                    ForEach(model.stateLines, id: \.self) { line in
+                        Text(line)
+                            .font(.footnote)
+                            .textSelection(.enabled)
+                    }
+                }
+
+                Section("日志") {
+                    ScrollView {
+                        Text(model.log)
+                            .font(.system(.caption, design: .monospaced))
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .textSelection(.enabled)
+                    }
+                    .frame(minHeight: 180, maxHeight: 320)
+                    Button("清空日志") { model.log = "" }
+                }
+            }
+            .navigationTitle("IPCC 锁定")
+            .navigationBarTitleDisplayMode(.inline)
+            .fileImporter(isPresented: $model.showPicker,
+                          allowedContentTypes: [UTType.folder, UTType.data],
+                          allowsMultipleSelection: true) { result in
+                switch result {
+                case .success(let urls):
+                    model.picked = urls
+                case .failure(let err):
+                    model.append("选择文件失败: \(err.localizedDescription)")
+                }
+            }
+        }
+        .onAppear {
+            model.startLogger()
+            model.refresh()
+        }
+    }
+}
