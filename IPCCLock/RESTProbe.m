@@ -7,7 +7,25 @@
 
 #import "RESTProbe.h"
 #import <xpc/xpc.h>
+#import <dlfcn.h>
 #import <stdlib.h>
+
+// iOS SDK 把 xpc_connection_create_mach_service / xpc_connection_get_pid 标成不可用，
+// 运行时在 libxpc 里就能用，所以用 dlsym 拿符号。
+typedef xpc_connection_t (*rp_create_fn)(const char *, dispatch_queue_t, uint64_t);
+typedef pid_t (*rp_getpid_fn)(xpc_connection_t);
+
+static rp_create_fn rp_create_mach_service(void) {
+    static rp_create_fn f = NULL;
+    if (!f) f = (rp_create_fn)dlsym(RTLD_DEFAULT, "xpc_connection_create_mach_service");
+    return f;
+}
+
+static rp_getpid_fn rp_get_pid(void) {
+    static rp_getpid_fn f = NULL;
+    if (!f) f = (rp_getpid_fn)dlsym(RTLD_DEFAULT, "xpc_connection_get_pid");
+    return f;
+}
 
 static NSString *rp_desc(xpc_object_t obj) {
     if (!obj) return @"(null)";
@@ -22,7 +40,13 @@ void rp_probe(NSString *serviceName, void (^done)(NSDictionary *result)) {
         NSMutableDictionary *out = [NSMutableDictionary dictionary];
         out[@"service"] = serviceName ?: @"";
 
-        xpc_connection_t conn = xpc_connection_create_mach_service(serviceName.UTF8String, NULL, 0);
+        rp_create_fn create_fn = rp_create_mach_service();
+        if (!create_fn) {
+            out[@"stage"] = @"找不到 xpc_connection_create_mach_service 符号";
+            done(out);
+            return;
+        }
+        xpc_connection_t conn = create_fn(serviceName.UTF8String, NULL, 0);
         if (!conn) {
             out[@"stage"] = @"xpc_connection_create_mach_service 返回 NULL";
             done(out);
@@ -39,7 +63,8 @@ void rp_probe(NSString *serviceName, void (^done)(NSDictionary *result)) {
         });
         xpc_connection_resume(conn);
 
-        out[@"peerPid"] = @((int)xpc_connection_get_pid(conn));
+        rp_getpid_fn getpid_fn = rp_get_pid();
+        out[@"peerPid"] = @(getpid_fn ? (int)getpid_fn(conn) : -2);
 
         xpc_object_t msg = xpc_dictionary_create(NULL, NULL, 0);
         xpc_dictionary_set_string(msg, "probe", "ipcc-lock");
