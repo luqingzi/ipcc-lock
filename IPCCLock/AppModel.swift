@@ -17,6 +17,7 @@ final class AppModel: ObservableObject {
     @Published var stateLines: [String] = []
     @Published var picked: [URL] = []
     @Published var showPicker = false
+    @Published var diagLines: [String] = []
 
     private var loggerStarted = false
 
@@ -85,6 +86,26 @@ final class AppModel: ObservableObject {
             self.append("=== 解锁 / 恢复写入 (卡\(slot)) ===")
             LockEngine.unlock(slot: slot) { self.append($0) }
             self.append("✔ 已解锁")
+        }
+    }
+
+    // MARK: - v2.2 诊断
+
+    func diagPrefs() {
+        run { [weak self] in
+            guard let self = self else { return }
+            self.append("=== 诊断：读 CommCenter 偏好 ===")
+            let lines = Diagnostics.commCenterPrefs { self.append($0) }
+            DispatchQueue.main.async { self.diagLines = lines }
+        }
+    }
+
+    func diagXPC() {
+        run { [weak self] in
+            guard let self = self else { return }
+            self.append("=== 诊断：试连 CommCenter XPC ===")
+            let lines = Diagnostics.probeXPC { self.append($0) }
+            DispatchQueue.main.async { self.diagLines = lines }
         }
     }
 }

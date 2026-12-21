@@ -1,4 +1,4 @@
-# IPCCLock v2.1 — 有锁机 5G 运营商配置锁定工具
+# IPCCLock v2.2 — 有锁机 5G 运营商配置锁定工具
 
 用 Luqingzi 的 x80 基带数据包（iOS 27.3 / 24C69，CMCC_cn / Unicom_cn / ChinaTelecom_USIM_cn / CBN_cn 四个 bundle，已打开 5G SA / VoNR 开关），
 在「美版有锁 iPhone」上把对应卡槽的 Carrier Bundle 换成 / 指向这份数据，并改写 Overlay 的 IMS 注册域，最后把
@@ -7,6 +7,7 @@
 - 沙盒逃逸来自 [hotd0g](https://github.com/lostfnm/hotd0g)（© 2026 Simon Münch / lostfnm，GPL-3.0）。**v2.0 起把打过补丁的 `Hotd0gShim.{h,m}` 直接放进本仓库**（`IPCCLock/`），构建时不再从上游拉取。
 - 锁定流程按 LockIPCC27 的 7 步对齐（Carrier Bundles / BundleLinks / Overlay / QPE/Default.bundle）。
 - 图标：v2.0 新增 App 图标（`IPCCLock/Assets.xcassets`，1024×1024 PNG，无透明、无圆角）。
+- v2.2：新增「诊断」区——① 借 hotd0g 的授权读 `/private/var/mobile/Library/Preferences` 里 CommCenter 的偏好（挑 5G/SA/standalone 相关键）；② 探测 CommCenter 的 XPC 服务（`com.apple.commcenter.mobile-helper-rest` 等）沙盒是否能连。纯只读，不改任何配置。
 - v2.1：首页顶部新增「5G 类型（SA / NSA）」——用 CoreTelephony 读当前每条线路的无线接入技术，「5G SA（独立组网 · 真 5G）」/「5G NSA（非独立组网 · 假 5G）」/「4G LTE」等，每 2 秒自动刷新。
 
 ## 两种锁定方式

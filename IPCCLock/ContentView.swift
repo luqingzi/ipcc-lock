@@ -91,6 +91,26 @@ struct ContentView: View {
                     }
                 }
 
+                Section("诊断（v2.2）") {
+                    Button {
+                        model.diagPrefs()
+                    } label: {
+                        Label("读 CommCenter 偏好", systemImage: "doc.text.magnifyingglass")
+                    }
+                    .disabled(model.busy)
+                    Button {
+                        model.diagXPC()
+                    } label: {
+                        Label("试连 CommCenter XPC", systemImage: "antenna.radiowaves.left.and.right")
+                    }
+                    .disabled(model.busy)
+                    ForEach(model.diagLines, id: \.self) { line in
+                        Text(line)
+                            .font(.caption)
+                            .textSelection(.enabled)
+                    }
+                }
+
                 Section("说明") {
                     Text("写入并锁定后请重启手机（关机再开机），让 CommCenter 重新加载配置。")
                         .font(.footnote)
