@@ -83,7 +83,7 @@ enum Diagnostics {
             let sem = DispatchSemaphore(value: 0)
             var res: [AnyHashable: Any] = [:]
             rp_probe(svc) { d in
-                res = d
+                res = d ?? [:]
                 sem.signal()
             }
             if sem.wait(timeout: .now() + 8) == .timedOut {
