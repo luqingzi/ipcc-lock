@@ -2,13 +2,35 @@
 //  LockEngine.swift
 //  IPCCLock
 //
-//  复刻 LockIPCC27 的 IPCC 锁定逻辑（Swift 版 + hotd0g 授权）：
+//  v2.0：按 LockIPCC27 的 7 步写入流程重写（Swift + hotd0g 授权）：
+//
 //    /private/var/mobile/Library/Carrier Bundles
 //      ├── BundleLinks/   Carrier1Bundle.bundle / Carrier2Bundle.bundle（符号链接）
+//      │                  CarrierDefault.bundle → QPE/Default.bundle
 //      ├── Overlay/       device+carrier+<mccmnc>+….plist（每 SIM 的 IMS 配置）
+//      │                  com.apple.carrier_1.plist / _2.plist → 上面那个
+//      ├── QPE/           Default.bundle
 //      ├── iPhone/        我们自己写入的运营商 bundle 副本（x80 或手动选的文件）
 //      ├── Library/Preferences/
 //      └── Library/
+//
+//  步骤：
+//   1. slot 1/2 + mccmnc → 4 个国内 bundle 之一（46000/2/7/8 移动，46001/9 联通，
+//      46011 电信，46015 广电）
+//   2. 5 个目录 = [base, BundleLinks, Library/Preferences, Library, Overlay]
+//      → 授权 → mkdir → chmod 0755
+//   3. BundleLinks/CarrierN Bundle.bundle → 我们写入的 x80 副本（这是与原版唯一
+//      必须不同的点：原版指回系统 bundle，那样 x80 就白写了）
+//   4. App 里的 Default.bundle → QPE/Default.bundle，
+//      BundleLinks/CarrierDefault.bundle → 它
+//   5. Overlay/com.apple.carrier_N.plist → device+carrier+<mccmnc>….plist
+//   6. 改这个 overlay 的 IMSConfig.SIM 三字段（CarrierDomain / impiFormat / impuFormat）
+//   7. 整棵目录树 chmod 0555 + chflags uchg
+//
+//  另外两处「能力」补丁（x80 本来就有，手动换的 bundle 可能没有）：
+//   · overrides_*.plist：5G 四键 + 相关开关置 True
+//   · overrides_*.der.pri：op_features.hplmn_band_restriction.enable_nr_hplmn_band_restriction
+//     置 0（按 HPLMN 的频段限制开关）
 //
 
 import Foundation
@@ -21,7 +43,12 @@ enum LockEngine {
     static let iphoneDir = base + "/iPhone"
     static let libraryDir = base + "/Library"
     static let prefsDir = base + "/Library/Preferences"
+    static let qpeDir = base + "/QPE"
+    static let defaultBundlePath = base + "/QPE/Default.bundle"
     static let systemBundleRoot = "/System/Library/Carrier Bundles/iPhone"
+
+    /// 原版第 2 步的那 5 个顶层目录
+    static let topDirs = [base, bundleLinks, libraryDir, prefsDir, overlayDir]
 
     static let bundleByMCCMNC: [String: String] = [
         "46000": "CMCC_cn.bundle",
@@ -39,6 +66,27 @@ enum LockEngine {
         ("中国联通", "46001"),
         ("中国电信", "46011"),
         ("中国广电", "46015"),
+    ]
+
+    /// 5G 四键
+    static let switchKeys = [
+        "Enable5GStandaloneByDefault",
+        "Show5GStandaloneSwitch",
+        "SupportsVoNR",
+        "ShowVoNRSwitch",
+    ]
+    /// 跟着一起开的
+    static let extraTrueKeys = [
+        "Enable5GAutoByDefault",
+        "Enable5GAutoAfterUpgrade",
+        "Show5GSwitch",
+        "ShowHighDataModeSwitch",
+        "SupportsNRNSAInboundRoaming",
+    ]
+    /// 跟着一起关的（关掉「不支持」的警告）
+    static let extraFalseKeys = [
+        "Show5GWarningUnsupportedCarrier",
+        "ShowVoNRWarningUnsupportedCarrier",
     ]
 
     // MARK: - 小工具
@@ -62,9 +110,23 @@ enum LockEngine {
         return false
     }
 
+    static func carrierDescription() -> String {
+        guard let info = hd_carrier_info() as? [AnyHashable: Any],
+              (info["ok"] as? Bool) == true else {
+            return "未找到（Documents / iCloud Drive 都没有可用书签）"
+        }
+        return "\(info["source"] ?? "?") (blob \(info["blobChars"] ?? 0))"
+    }
+
     static func prepare(log: (String) -> Void) -> Bool {
         guard connect(log: log) else { return false }
+        log("carrier: " + carrierDescription())
         if grant(base, log: log) { return true }
+        // carrier 可能还没就绪（iCloud Drive 刚登录 / Documents 第一次还没落盘）→ 重试一次
+        if hd_carrier_retry() {
+            log("carrier 重试: " + carrierDescription())
+            if grant(base, log: log) { return true }
+        }
         _ = grant("/private/var/mobile/Library", log: log)
         return grant(base, log: log)
     }
@@ -91,6 +153,7 @@ enum LockEngine {
         let fm = FileManager.default
         var out: [String] = []
         out.append("Carrier Bundles 目录: \(fm.fileExists(atPath: base) ? "可见" : "不可见（未授权）")")
+        out.append("carrier: \(carrierDescription())")
         for s in 1...2 {
             let link = bundleLinks + "/Carrier\(s)Bundle.bundle"
             if let t = try? fm.destinationOfSymbolicLink(atPath: link) {
@@ -105,6 +168,7 @@ enum LockEngine {
         } else {
             out.append("Overlay: 未检测到 device+carrier+ 文件")
         }
+        out.append("QPE/Default.bundle: \(fm.fileExists(atPath: defaultBundlePath) ? "有" : "无")")
         return out
     }
 
@@ -113,10 +177,16 @@ enum LockEngine {
     static func ensureDirs(log: (String) -> Void) {
         let fm = FileManager.default
         for d in [base, bundleLinks, overlayDir, iphoneDir, libraryDir, prefsDir] {
-            if fm.fileExists(atPath: d) { continue }
-            do { try fm.createDirectory(atPath: d, withIntermediateDirectories: true) }
-            catch { log("mkdir failed: \(d): \(error.localizedDescription)") }
+            if !fm.fileExists(atPath: d) {
+                do { try fm.createDirectory(atPath: d, withIntermediateDirectories: true) }
+                catch { log("mkdir failed: \(d): \(error.localizedDescription)") }
+            }
         }
+        // 原版第 2 步：5 个顶层目录 chmod 0755
+        for d in topDirs {
+            try? fm.setAttributes([.posixPermissions: NSNumber(value: 0o755)], ofItemAtPath: d)
+        }
+        log("5 个目录已 chmod 0755")
     }
 
     static func installBundle(named bundle: String, log: (String) -> Void) -> String? {
@@ -169,21 +239,60 @@ enum LockEngine {
         }
     }
 
-    // MARK: - Overlay（IMS 注册代码）
+    // MARK: - 第 4 步：QPE/Default.bundle + CarrierDefault.bundle
 
     @discardableResult
-    static func updateOverlays(log: (String) -> Void) -> Int {
+    static func installDefaultBundle(log: (String) -> Void) -> Bool {
+        let fm = FileManager.default
+        guard let res = Bundle.main.resourceURL else { return false }
+        let src = res.appendingPathComponent("Default.bundle").path
+        guard fm.fileExists(atPath: src) else { log("App 资源缺少 Default.bundle"); return false }
+        if fm.fileExists(atPath: defaultBundlePath) {
+            log("QPE: Default.bundle 已存在，跳过拷贝")
+        } else {
+            do {
+                try fm.createDirectory(atPath: qpeDir, withIntermediateDirectories: true)
+                try fm.copyItem(atPath: src, toPath: defaultBundlePath)
+                log("QPE: Default.bundle 已拷贝")
+            } catch {
+                log("copy Default.bundle failed: \(error.localizedDescription)")
+                return false
+            }
+        }
+        let link = bundleLinks + "/CarrierDefault.bundle"
+        return replaceSymlink(link: link, target: defaultBundlePath, log: log)
+    }
+
+    // MARK: - 第 5 步：Overlay/com.apple.carrier_N.plist
+
+    static func carrierPlistName(slot: Int) -> String {
+        slot == 1 ? "com.apple.carrier_1.plist" : "com.apple.carrier_2.plist"
+    }
+
+    static func findOverlayFile(mccmnc: String) -> String? {
+        let fm = FileManager.default
+        guard let names = try? fm.contentsOfDirectory(atPath: overlayDir) else { return nil }
+        let prefix = "device+carrier+" + mccmnc
+        for n in names.sorted() where n.hasPrefix(prefix) {
+            let next = n.dropFirst(prefix.count).first
+            if next == nil || next == "+" { return overlayDir + "/" + n }
+        }
+        return nil
+    }
+
+    // MARK: - 第六步：Overlay 的 IMSConfig.SIM
+
+    @discardableResult
+    static func updateOverlays(mccmnc: String, log: (String) -> Void) -> Int {
         let fm = FileManager.default
         guard let names = try? fm.contentsOfDirectory(atPath: overlayDir) else {
             log("cannot list Overlay"); return 0
         }
+        let prefix = "device+carrier+" + mccmnc
         var changed = 0
-        for n in names where n.hasPrefix("device+carrier+") && !n.hasPrefix("device+carrier+Default") {
-            let rest = String(n.dropFirst("device+carrier+".count))
-            guard rest.count >= 5 else { continue }
-            let mccmnc = String(rest.prefix(5))
-            // 只改国内运营商的 overlay（QPE 双卡时小白卡的海外 overlay 不动）
-            guard mccmnc.allSatisfy({ $0.isNumber }), bundleByMCCMNC[mccmnc] != nil else { continue }
+        for n in names where n.hasPrefix(prefix) {
+            let next = n.dropFirst(prefix.count).first
+            guard next == nil || next == "+" else { continue }
             let path = overlayDir + "/" + n
             guard let data = fm.contents(atPath: path),
                   let obj = try? PropertyListSerialization.propertyList(from: data, options: [], format: nil),
@@ -206,6 +315,86 @@ enum LockEngine {
                 log("overlay updated: \(n)")
             } catch {
                 log("write \(n) failed: \(error.localizedDescription)")
+            }
+        }
+        return changed
+    }
+
+    // MARK: - 四键 / 能力组补丁
+
+    /// overrides_*.plist：5G 四键 + 相关开关
+    @discardableResult
+    static func patchOverrides(bundlePath: String, log: (String) -> Void) -> Int {
+        let fm = FileManager.default
+        guard let names = try? fm.contentsOfDirectory(atPath: bundlePath) else { return 0 }
+        var changed = 0
+        for n in names where n.hasPrefix("overrides_") && n.hasSuffix(".plist") {
+            let p = bundlePath + "/" + n
+            guard let data = fm.contents(atPath: p),
+                  let obj = try? PropertyListSerialization.propertyList(from: data, options: [], format: nil),
+                  var plist = obj as? [String: Any] else { continue }
+            var hit = 0
+            for k in switchKeys + extraTrueKeys where (plist[k] as? Bool) != true {
+                plist[k] = true; hit += 1
+            }
+            for k in extraFalseKeys where (plist[k] as? Bool) != false {
+                plist[k] = false; hit += 1
+            }
+            guard hit > 0 else { continue }
+            guard let out = try? PropertyListSerialization.data(fromPropertyList: plist, format: .binary, options: 0) else { continue }
+            do {
+                try out.write(to: URL(fileURLWithPath: p), options: .atomic)
+                changed += 1
+                log("四键: \(n) 已改 \(hit) 项")
+            } catch {
+                log("write \(n) failed: \(error.localizedDescription)")
+            }
+        }
+        return changed
+    }
+
+    /// der.pri：把 enable_nr_hplmn_band_restriction 置 0（uint32 值，紧跟名字后面的
+    /// `9f ae 73 04 <4 字节 LE>`；x80 里本来就是 0，手动换的 bundle 不一定）
+    @discardableResult
+    static func patchDerPri(bundlePath: String, log: (String) -> Void) -> Int {
+        let fm = FileManager.default
+        guard let names = try? fm.contentsOfDirectory(atPath: bundlePath) else { return 0 }
+        let needle = Array("enable_nr_hplmn_band_restriction".utf8)
+        var changed = 0
+        for n in names where n.hasSuffix(".der.pri") {
+            let p = bundlePath + "/" + n
+            guard let data = fm.contents(atPath: p) else { continue }
+            var bytes = [UInt8](data)
+            var pos = 0
+            var hits = 0
+            while pos + needle.count + 8 <= bytes.count {
+                var found = -1
+                var i = pos
+                while i + needle.count <= bytes.count {
+                    if bytes[i] == needle[0] && Array(bytes[i..<(i + needle.count)]) == needle {
+                        found = i; break
+                    }
+                    i += 1
+                }
+                if found < 0 { break }
+                let v = found + needle.count
+                if v + 8 <= bytes.count && bytes[v] == 0x9F && bytes[v + 1] == 0xAE &&
+                   bytes[v + 2] == 0x73 && bytes[v + 3] == 0x04 {
+                    if bytes[v + 4] != 0 || bytes[v + 5] != 0 || bytes[v + 6] != 0 || bytes[v + 7] != 0 {
+                        bytes[v + 4] = 0; bytes[v + 5] = 0; bytes[v + 6] = 0; bytes[v + 7] = 0
+                        hits += 1
+                    }
+                }
+                pos = found + needle.count
+            }
+            if hits > 0 {
+                do {
+                    try Data(bytes).write(to: URL(fileURLWithPath: p), options: .atomic)
+                    changed += hits
+                    log("der.pri: \(n) enable_nr_hplmn_band_restriction → 0")
+                } catch {
+                    log("der.pri write failed: \(error.localizedDescription)")
+                }
             }
         }
         return changed
@@ -254,12 +443,36 @@ enum LockEngine {
         return true
     }
 
+    // MARK: - 写入的公共后半段：改链 + QPE + overlay + 锁定
+
+    private static func commit(slot: Int, mccmnc: String, bundlePath: String, log: (String) -> Void) -> Bool {
+        saveOriginal(slot: slot)
+        let link = bundleLinks + "/Carrier\(slot)Bundle.bundle"
+        guard replaceSymlink(link: link, target: bundlePath, log: log) else { return false }
+
+        _ = installDefaultBundle(log: log)
+
+        if mccmnc.isEmpty {
+            log("跳过 Overlay（未知 MCCMNC）")
+        } else {
+            if let ov = findOverlayFile(mccmnc: mccmnc) {
+                let plistLink = overlayDir + "/" + carrierPlistName(slot: slot)
+                _ = replaceSymlink(link: plistLink, target: ov, log: log)
+            } else {
+                log("未找到 \(mccmnc) 的 Overlay 文件")
+            }
+            _ = updateOverlays(mccmnc: mccmnc, log: log)
+        }
+
+        return lockTree(log: log)
+    }
+
     // MARK: - 一键锁定
 
     static func autoLock(slot: Int, carrierIndex: Int, log: (String) -> Void) -> Bool {
         guard prepare(log: log) else { return false }
-        ensureDirs(log: log)
         _ = unlockTree(log: log)
+        ensureDirs(log: log)
 
         var mccmnc: String?
         if carrierIndex == 0 {
@@ -274,21 +487,18 @@ enum LockEngine {
         log("目标: \(bundle) (mccmnc \(m))")
 
         guard let dst = installBundle(named: bundle, log: log) else { return false }
+        _ = patchOverrides(bundlePath: dst, log: log)
+        _ = patchDerPri(bundlePath: dst, log: log)
 
-        saveOriginal(slot: slot)
-        let link = bundleLinks + "/Carrier\(slot)Bundle.bundle"
-        guard replaceSymlink(link: link, target: dst, log: log) else { return false }
-
-        _ = updateOverlays(log: log)
-        return lockTree(log: log)
+        return commit(slot: slot, mccmnc: m, bundlePath: dst, log: log)
     }
 
     // MARK: - 手动替换
 
     static func manualLock(slot: Int, carrierIndex: Int, urls: [URL], log: (String) -> Void) -> Bool {
         guard prepare(log: log) else { return false }
-        ensureDirs(log: log)
         _ = unlockTree(log: log)
+        ensureDirs(log: log)
         guard !urls.isEmpty else { log("未选择文件"); return false }
 
         var bundleName: String?
@@ -298,6 +508,13 @@ enum LockEngine {
             bundleName = bundleByMCCMNC[m]
         }
         guard var bn = bundleName else { log("未能确定目标 bundle（请选择运营商）"); return false }
+
+        var mccmnc: String
+        if carrierIndex > 0 {
+            mccmnc = carrierOptions[carrierIndex - 1].mccmnc
+        } else {
+            mccmnc = detectMCCMNC() ?? ""
+        }
 
         let fm = FileManager.default
         // 先处理 .bundle 文件夹（整包替换）
@@ -339,12 +556,11 @@ enum LockEngine {
             }
         }
 
-        saveOriginal(slot: slot)
-        let link = bundleLinks + "/Carrier\(slot)Bundle.bundle"
-        guard replaceSymlink(link: link, target: bundlePath, log: log) else { return false }
+        _ = patchOverrides(bundlePath: bundlePath, log: log)
+        _ = patchDerPri(bundlePath: bundlePath, log: log)
 
-        _ = updateOverlays(log: log)
-        return lockTree(log: log)
+        if mccmnc.isEmpty { log("warning: 未确定 MCCMNC，Overlay 那步会跳过") }
+        return commit(slot: slot, mccmnc: mccmnc, bundlePath: bundlePath, log: log)
     }
 
     // MARK: - 解锁

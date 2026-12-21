@@ -79,6 +79,13 @@ struct ContentView: View {
                     }
                 }
 
+                Section("说明") {
+                    Text("写入并锁定后请重启手机（关机再开机），让 CommCenter 重新加载配置。")
+                        .font(.footnote)
+                    Text("一键锁定 = 写入 x80 包（含 5G 四键和 der.pri 能力组）并指向所选的卡槽；手动替换 = 选 .bundle 文件夹或单个文件覆盖后锁定。")
+                        .font(.footnote)
+                }
+
                 Section("状态") {
                     ForEach(model.stateLines, id: \.self) { line in
                         Text(line)

@@ -29,15 +29,18 @@ jobs:
           EOF
           ls -la Resources/x80
 
-      - name: Fetch hotd0g shim (pinned)
+      - name: Decode Default.bundle (lzma+base64)
         run: |
-          SHA=74196365492f8c1132587869b60984aa7f8ab978
-          for f in Hotd0gShim.h Hotd0gShim.m; do
-            curl -sSL -H "Accept: application/vnd.github.raw" \
-              "https://api.github.com/repos/lostfnm/hotd0g/contents/poc/hotd0g/$f?ref=$SHA" \
-              -o "IPCCLock/$f"
-          done
-          wc -c IPCCLock/Hotd0gShim.h IPCCLock/Hotd0gShim.m
+          python3 - <<'EOF'
+          import base64, lzma, tarfile, io
+          data = base64.b64decode(open('Resources/default.tar.xz.b64', 'rb').read())
+          raw = lzma.decompress(data)
+          with tarfile.open(fileobj=io.BytesIO(raw)) as t:
+              t.extractall('Resources')
+          EOF
+          ls -la Resources/Default.bundle | head -5
+
+      # hotd0g shim 已把补丁后的 Hotd0gShim.{h,m} 放进仓库（IPCCLock/），不再现场抓取。
 
       - name: Install XcodeGen
         run: brew install xcodegen
