@@ -74,12 +74,17 @@ enum LockEngine {
     static func detectMCCMNC() -> String? {
         let fm = FileManager.default
         guard let names = try? fm.contentsOfDirectory(atPath: overlayDir) else { return nil }
+        var candidates: [String] = []
         for n in names.sorted() where n.hasPrefix("device+carrier+") && !n.hasPrefix("device+carrier+Default") {
             let rest = n.dropFirst("device+carrier+".count)
-            let p = rest.prefix(5)
-            if p.count == 5 && p.allSatisfy({ $0.isNumber }) { return String(p) }
+            let p = String(rest.prefix(5))
+            if p.count == 5 && p.allSatisfy({ $0.isNumber }) && bundleByMCCMNC[p] != nil {
+                candidates.append(p)
+            }
         }
-        return nil
+        // QPE 双卡时 Overlay 里还会有小白卡(eSIM)的海外运营商文件，优先选 460 开头的国内卡
+        if let cn = candidates.first(where: { $0.hasPrefix("460") }) { return cn }
+        return candidates.first
     }
 
     static func stateLines() -> [String] {
@@ -177,7 +182,8 @@ enum LockEngine {
             let rest = String(n.dropFirst("device+carrier+".count))
             guard rest.count >= 5 else { continue }
             let mccmnc = String(rest.prefix(5))
-            guard mccmnc.allSatisfy({ $0.isNumber }) else { continue }
+            // 只改国内运营商的 overlay（QPE 双卡时小白卡的海外 overlay 不动）
+            guard mccmnc.allSatisfy({ $0.isNumber }), bundleByMCCMNC[mccmnc] != nil else { continue }
             let path = overlayDir + "/" + n
             guard let data = fm.contents(atPath: path),
                   let obj = try? PropertyListSerialization.propertyList(from: data, options: [], format: nil),
