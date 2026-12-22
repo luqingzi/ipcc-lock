@@ -113,10 +113,65 @@ enum LockEngine {
         return (d["ok"] as? Bool) ?? false
     }
 
+    /// v2.12：把一次授权的结果拆开看——「拿到授权」不等于「能写」
+    /// （v2.11 的日志显示 fid 授权后 symlink / plist 全部 EPERM）
+    private struct GrantResult {
+        var ok = false
+        var writable = false
+        var cls = "none"
+    }
+
+    private static func readGrant(_ v: Any?) -> GrantResult {
+        guard let d = v as? [AnyHashable: Any] else { return GrantResult() }
+        var r = GrantResult()
+        r.ok = (d["ok"] as? Bool) ?? false
+        r.cls = (d["tokenClass"] as? String) ?? "none"
+        if let w = d["writable"] as? Bool {
+            r.writable = w
+        } else if let after = d["after"] as? [AnyHashable: Any], let w = after["writable"] as? Bool {
+            r.writable = w
+        }
+        return r
+    }
+
+    static func isWritable(_ path: String) -> Bool {
+        FileManager.default.isWritableFile(atPath: path)
+    }
+
     static func grant(_ path: String, log: (String) -> Void) -> Bool {
-        if okDict(hd_fid_grant(path)) { log("grant(fid) ok: \(path)"); return true }
-        if okDict(hd_photos_grant(path)) { log("grant(photos) ok: \(path)"); return true }
-        if okDict(hd_grant(path)) { log("grant(bookmark) ok: \(path)"); return true }
+        var anyOK = false
+        var gotWritable = false
+        let fid = readGrant(hd_fid_grant(path))
+        if fid.ok {
+            anyOK = true
+            log("grant(fid) ok: \(path) class=\(fid.cls) writable=\(fid.writable)")
+            if fid.writable { gotWritable = true }
+        }
+        if !gotWritable {
+            let ph = readGrant(hd_photos_grant(path))
+            if ph.ok {
+                anyOK = true
+                log("grant(photos) ok: \(path) writable=\(ph.writable)")
+                if ph.writable { gotWritable = true }
+            }
+        }
+        if !gotWritable {
+            let bm = readGrant(hd_grant(path))
+            if bm.ok {
+                anyOK = true
+                log("grant(bookmark) ok: \(path) class=\(bm.cls) writable=\(bm.writable)")
+                if bm.writable { gotWritable = true }
+            }
+        }
+        if gotWritable {
+            log("  → 可写授权: \(path)")
+            return true
+        }
+        if anyOK {
+            // 能拿到授权但写不进：返回 true，让调用方继续按「可写吗」自己判断
+            log("grant 只回只读: \(path)（isWritable=\(isWritable(path))）")
+            return true
+        }
         log("grant failed: \(path)")
         return false
     }
@@ -145,14 +200,26 @@ enum LockEngine {
     static func prepare(log: (String) -> Void) -> Bool {
         guard connect(log: log) else { return false }
         log("carrier: " + carrierDescription())
-        if grant(base, log: log) { return true }
+        var ok = grant(base, log: log)
         // carrier 可能还没就绪（iCloud Drive 刚登录 / Documents 第一次还没落盘）→ 重试一次
-        if hd_carrier_retry() {
-            log("carrier 重试: " + carrierDescription())
-            if grant(base, log: log) { return true }
+        if !ok {
+            if hd_carrier_retry() {
+                log("carrier 重试: " + carrierDescription())
+                ok = grant(base, log: log)
+            }
         }
-        _ = grant("/private/var/mobile/Library", log: log)
-        return grant(base, log: log)
+        if !ok {
+            _ = grant("/private/var/mobile/Library", log: log)
+            ok = grant(base, log: log)
+        }
+        // v2.12：能读但不可写（v2.11 的 EPERM）→ 走父目录 + bookmark 再授一遍，直到 isWritable 为真
+        if ok && !isWritable(base) {
+            log("授权了但 base 不可写 → 授父目录 + bookmark 重试")
+            _ = grant("/private/var/mobile/Library", log: log)
+            _ = grant(base, log: log)
+        }
+        log("写权限: \(isWritable(base) ? "可写" : "不可写")  \(base)")
+        return ok
     }
 
     // MARK: - 状态
@@ -490,15 +557,34 @@ enum LockEngine {
     static func unlockTree(log: (String) -> Void) -> Bool {
         let fm = FileManager.default
         let paths = allPaths()
-        for p in paths { try? fm.setAttributes([.immutable: false], ofItemAtPath: p) }
+        var bad = 0
+        for p in paths {
+            // v2.12：uchg 用 chflags(2) 直接清（Cocoa 的 .immutable 失败是静默的）
+            _ = chflags(p, 0)
+            do { try fm.setAttributes([.immutable: false], ofItemAtPath: p) } catch { bad += 1 }
+        }
         for p in paths {
             var isDir: ObjCBool = false
             fm.fileExists(atPath: p, isDirectory: &isDir)
-            let perm = NSNumber(value: isDir.boolValue ? 0o755 : 0o644)
-            try? fm.setAttributes([.posixPermissions: perm], ofItemAtPath: p)
+            let mode: mode_t = isDir.boolValue ? 0o755 : 0o644
+            do { try fm.setAttributes([.posixPermissions: NSNumber(value: Int(mode))], ofItemAtPath: p) } catch {
+                bad += 1
+                if bad <= 6 { log("unlock 失败: \(p): \(error.localizedDescription)") }
+            }
+            _ = chmod(p, mode)
         }
-        log("已解锁 \(paths.count) 个路径（0755 / 0644）")
-        return true
+        log("已解锁 \(paths.count) 个路径（0755 / 0644）" + (bad > 0 ? "，失败 \(bad)" : ""))
+        // v2.12：把顶层目录的权限/不可变标志打出来，方便定位写不进去的原因
+        for d in topDirs {
+            if let a = try? fm.attributesOfItem(atPath: d) {
+                let m = (a[.posixPermissions] as? NSNumber)?.intValue ?? -1
+                let im = (a[.immutable] as? NSNumber)?.boolValue ?? false
+                log("  \(d): mode=\(String(m, radix: 8)) immutable=\(im) writable=\(isWritable(d))")
+            } else {
+                log("  \(d): 属性读取失败")
+            }
+        }
+        return bad == 0
     }
 
     // MARK: - 写入的公共后半段：改链 + QPE + overlay + 锁定
