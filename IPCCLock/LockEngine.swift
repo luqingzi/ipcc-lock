@@ -293,15 +293,31 @@ enum LockEngine {
         slot == 1 ? "com.apple.carrier_1.plist" : "com.apple.carrier_2.plist"
     }
 
+    /// "device+carrier+46011+V64+74.0.2.plist" → [74, 0, 2]
+    static func overlayVersion(_ name: String) -> [Int] {
+        var s = name
+        if s.hasSuffix(".plist") { s = String(s.dropLast(6)) }
+        guard let i = s.lastIndex(of: "+") else { return [] }
+        return s[s.index(after: i)...].split(separator: ".").compactMap { Int($0) }
+    }
+
+    /// v2.11：取版本号最高的那份（之前按字典序取到 72.0.1，错了）
     static func findOverlayFile(mccmnc: String) -> String? {
         let fm = FileManager.default
         guard let names = try? fm.contentsOfDirectory(atPath: overlayDir) else { return nil }
         let prefix = "device+carrier+" + mccmnc
+        var best: String? = nil
+        var bestV: [Int] = []
         for n in names.sorted() where n.hasPrefix(prefix) {
             let next = n.dropFirst(prefix.count).first
-            if next == nil || next == "+" { return overlayDir + "/" + n }
+            guard next == nil || next == "+" else { continue }
+            let v = overlayVersion(n)
+            if best == nil || bestV.lexicographicallyPrecedes(v) {
+                best = overlayDir + "/" + n
+                bestV = v
+            }
         }
-        return nil
+        return best
     }
 
     // MARK: - 第六步：Overlay 的 IMSConfig.SIM
@@ -348,6 +364,9 @@ enum LockEngine {
                 try out.write(to: URL(fileURLWithPath: path), options: .atomic)
                 changed += 1
                 log("overlay updated: \(n)（5G 四键 \(swHit) 项）")
+                let saNow = (plist["Show5GStandaloneSwitch"] as? Bool) ?? false
+                let vonrNow = (plist["ShowVoNRSwitch"] as? Bool) ?? false
+                log("  → Show5GStandaloneSwitch=\(saNow) ShowVoNRSwitch=\(vonrNow)")
             } catch {
                 log("write \(n) failed: \(error.localizedDescription)")
             }

@@ -1,4 +1,4 @@
-# IPCCLock v2.10 — 有锁机 5G 运营商配置锁定工具
+# IPCCLock v2.11 — 有锁机 5G 运营商配置锁定工具
 
 用 Luqingzi 的 x80 基带数据包（iOS 27.3 / 24C69，CMCC_cn / Unicom_cn / ChinaTelecom_USIM_cn / CBN_cn 四个 bundle，已打开 5G SA / VoNR 开关），
 在「美版有锁 iPhone」上把对应卡槽的 Carrier Bundle 换成 / 指向这份数据，并改写 Overlay 的 IMS 注册域，最后把
@@ -7,6 +7,7 @@
 - 沙盒逃逸来自 [hotd0g](https://github.com/lostfnm/hotd0g)（© 2026 Simon Münch / lostfnm，GPL-3.0）。**v2.0 起把打过补丁的 `Hotd0gShim.{h,m}` 直接放进本仓库**（`IPCCLock/`），构建时不再从上游拉取。
 - 锁定流程按 LockIPCC27 的 7 步对齐（Carrier Bundles / BundleLinks / Overlay / QPE/Default.bundle）。
 - 图标：v2.0 新增 App 图标（`IPCCLock/Assets.xcassets`，1024×1024 PNG，无透明、无圆角）。
+- v2.11：修 `findOverlayFile`（之前按字典序取到 72.0.1，现改为取版本号最高的那份，如 74.0.2）；Overlay 写完把 `Show5GStandaloneSwitch` / `ShowVoNRSwitch` 的当前值打进日志。起因：v2.10 诊断看到当前 74.0.2 的 overlay 里 `Show5GStandaloneSwitch=0`、`ShowVoNRSwitch=0`，而 73.0 那份是 1。
 - v2.10：Overlay 里再加两个「绕开 entitlement」的键 —— `Show5GStandaloneSwitchOnlyWhenEntitled=false`、`Enable5GOnlyWhenEntitled=false`（CommCenter 里有 "5G Standalone disabled by entitlement" 的日志）；「读 CommCenter 偏好」诊断新增 Overlay 现状小结（目录列表 + 上面这些键现在的值 + IMSConfig.SIM）。
 - v2.9：新增「换 bundle」开关（关掉 = symlink 恢复系统原版 bundle，不碰 x80 副本）；「写 Overlay」这一步顺带把 5G 四键（Show5GStandaloneSwitch / SupportsVoNR 等）写进 `Overlay/device+carrier+<mccmnc>*.plist`。原因：v2.8 实测「全关」（只把 symlink 指到 x80 副本）也空信号 + 4G→LTE —— 改过的 bundle 过不了签名校验，只能走 Overlay。
 - v2.8：把「一键锁定」拆成 5 个可勾选步骤（overrides 四键 / der.pri / Overlay / QPE / 锁目录），分步排查「信号格空、不能打电话」是哪一步引起的；全关 = 只把 symlink 换到 x80 副本。
