@@ -51,6 +51,9 @@ enum Diagnostics {
             }
         }
 
+        // v2.10：看 Overlay 里写进去的 5G / entitlement 键
+        overlaySummary(out: &out)
+
         // v2.4：v2.3 用 grant(fid) 拿到了但列不了目录 → 改走 photos 穿越再试
         for w in ["/private/var/wireless/Library/Preferences", "/private/var/wireless/Library"] {
             let g = LockEngine.grant(w, log: log)
@@ -95,6 +98,44 @@ enum Diagnostics {
             }
         }
         return out
+    }
+
+    // MARK: - Overlay 现状（v2.10）
+
+    static func overlaySummary(out: inout [String]) {
+        let dir = LockEngine.overlayDir
+        let fm = FileManager.default
+        guard let names = try? fm.contentsOfDirectory(atPath: dir) else {
+            out.append("Overlay 列目录失败（errno \(errno)）")
+            return
+        }
+        out.append("Overlay 目录: \(names.count) 项")
+        for n in names.sorted() { out.append("  · " + n) }
+        let want = [
+            "Show5GSwitch", "Show5GStandaloneSwitch", "Enable5GStandaloneByDefault",
+            "Enable5GAutoByDefault", "Enable5GAutoAfterUpgrade", "Enable5GStandaloneAfterUpgrade",
+            "ShowHighDataModeSwitch", "SupportsVoNR", "ShowVoNRSwitch",
+            "Show5GWarningUnsupportedCarrier", "ShowVoNRWarningUnsupportedCarrier",
+            "SupportsNRNSAInboundRoaming", "SupportsNRNSA",
+            "Show5GStandaloneSwitchOnlyWhenEntitled", "Enable5GOnlyWhenEntitled",
+            "DerPriFileName", "DerPriFileVersion"
+        ]
+        for n in names.sorted() where n.hasPrefix("device+carrier+") {
+            guard let d = fm.contents(atPath: dir + "/" + n),
+                  let obj = try? PropertyListSerialization.propertyList(from: d, options: [], format: nil),
+                  let plist = obj as? [String: Any] else {
+                out.append("  \(n): 读失败/非 plist")
+                continue
+            }
+            out.append("  \(n): \(d.count)B \(plist.count) 键")
+            for k in want {
+                if let v = plist[k] { out.append("    \(k) = \(preview(v, limit: 120))") }
+            }
+            if let ims = plist["IMSConfig"] as? [String: Any],
+               let sim = ims["SIM"] as? [String: Any] {
+                out.append("    IMSConfig.SIM = \(preview(sim, limit: 220))")
+            }
+        }
     }
 
     static func dump(_ path: String, tag: String, out: inout [String]) {

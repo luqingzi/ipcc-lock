@@ -98,6 +98,13 @@ enum LockEngine {
         "Show5GWarningUnsupportedCarrier",
         "ShowVoNRWarningUnsupportedCarrier",
     ]
+    /// v2.10：绕开「5G / 独立 5G 要运营商 entitlement」的门
+    /// （CommCenter 里有 "5G Standalone disabled by entitlement" 的日志，
+    ///   以及 Show5GStandaloneSwitchOnlyWhenEntitled / Enable5GOnlyWhenEntitled 两个键）
+    static let entFalseKeys = [
+        "Show5GStandaloneSwitchOnlyWhenEntitled",
+        "Enable5GOnlyWhenEntitled",
+    ]
 
     // MARK: - 小工具
 
@@ -333,6 +340,9 @@ enum LockEngine {
             for k in extraFalseKeys where (plist[k] as? Bool) != false {
                 plist[k] = false; swHit += 1
             }
+            for k in entFalseKeys where (plist[k] as? Bool) != false {
+                plist[k] = false; swHit += 1
+            }
             guard let out = try? PropertyListSerialization.data(fromPropertyList: plist, format: .binary, options: 0) else { continue }
             do {
                 try out.write(to: URL(fileURLWithPath: path), options: .atomic)
@@ -363,6 +373,9 @@ enum LockEngine {
                 plist[k] = true; hit += 1
             }
             for k in extraFalseKeys where (plist[k] as? Bool) != false {
+                plist[k] = false; hit += 1
+            }
+            for k in entFalseKeys where (plist[k] as? Bool) != false {
                 plist[k] = false; hit += 1
             }
             guard hit > 0 else { continue }
