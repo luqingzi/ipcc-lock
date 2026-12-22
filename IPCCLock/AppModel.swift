@@ -25,6 +25,7 @@ final class AppModel: ObservableObject {
     @Published var optOverlay = true
     @Published var optQPE = true
     @Published var optLock = true
+    @Published var optBundle = true   // v2.9
 
     private var loggerStarted = false
 
@@ -65,7 +66,7 @@ final class AppModel: ObservableObject {
 
     private func stepOptions() -> LockEngine.Options {
         LockEngine.Options(overrides: optOverrides, derPri: optDerPri, overlay: optOverlay,
-                           qpe: optQPE, lock: optLock)
+                           qpe: optQPE, lock: optLock, bundle: optBundle)
     }
 
     func autoLock() {

@@ -72,9 +72,10 @@ enum LockEngine {
     struct Options {
         var overrides = true   // 改 overrides 四键
         var derPri = true      // 改 der.pri
-        var overlay = true     // 写 Overlay（carrier_N 链接 + IMS 三字段）
+        var overlay = true     // 写 Overlay（carrier_N 链接 + IMS 三字段 + 5G 四键）
         var qpe = true         // QPE: Default.bundle + CarrierDefault 链接
         var lock = true        // 锁目录 0555 + uchg
+        var bundle = true      // v2.9: 换 bundle（symlink → x80 副本）；关 = 用系统原版 bundle
     }
 
     /// 5G 四键
@@ -324,11 +325,19 @@ enum LockEngine {
             sim["impuFormat"] = ["imsi@carrierDomain"]
             ims["SIM"] = sim
             plist["IMSConfig"] = ims
+            // v2.9：Overlay 这份 plist 也是 overrides 结构，把 5G 四键一起写进去
+            var swHit = 0
+            for k in switchKeys + extraTrueKeys where (plist[k] as? Bool) != true {
+                plist[k] = true; swHit += 1
+            }
+            for k in extraFalseKeys where (plist[k] as? Bool) != false {
+                plist[k] = false; swHit += 1
+            }
             guard let out = try? PropertyListSerialization.data(fromPropertyList: plist, format: .binary, options: 0) else { continue }
             do {
                 try out.write(to: URL(fileURLWithPath: path), options: .atomic)
                 changed += 1
-                log("overlay updated: \(n)")
+                log("overlay updated: \(n)（5G 四键 \(swHit) 项）")
             } catch {
                 log("write \(n) failed: \(error.localizedDescription)")
             }
@@ -462,10 +471,15 @@ enum LockEngine {
 
     // MARK: - 写入的公共后半段：改链 + QPE + overlay + 锁定
 
-    private static func commit(slot: Int, mccmnc: String, bundlePath: String, options: Options, log: (String) -> Void) -> Bool {
-        saveOriginal(slot: slot)
-        let link = bundleLinks + "/Carrier\(slot)Bundle.bundle"
-        guard replaceSymlink(link: link, target: bundlePath, log: log) else { return false }
+    private static func commit(slot: Int, mccmnc: String, bundlePath: String?, options: Options, log: (String) -> Void) -> Bool {
+        if let bp = bundlePath {
+            saveOriginal(slot: slot)
+            let link = bundleLinks + "/Carrier\(slot)Bundle.bundle"
+            guard replaceSymlink(link: link, target: bp, log: log) else { return false }
+        } else {
+            log("不换 bundle：symlink 恢复系统原版")
+            restoreOriginal(slot: slot, log: log)
+        }
 
         if options.qpe {
             _ = installDefaultBundle(log: log)
@@ -511,11 +525,15 @@ enum LockEngine {
         }
         log("目标: \(bundle) (mccmnc \(m))")
 
-        guard let dst = installBundle(named: bundle, log: log) else { return false }
-        if options.overrides { _ = patchOverrides(bundlePath: dst, log: log) } else { log("跳过 overrides 四键（步骤开关已关）") }
-        if options.derPri { _ = patchDerPri(bundlePath: dst, log: log) } else { log("跳过 der.pri（步骤开关已关）") }
-
-        return commit(slot: slot, mccmnc: m, bundlePath: dst, options: options, log: log)
+        if options.bundle {
+            guard let dst = installBundle(named: bundle, log: log) else { return false }
+            if options.overrides { _ = patchOverrides(bundlePath: dst, log: log) } else { log("跳过 overrides 四键（步骤开关已关）") }
+            if options.derPri { _ = patchDerPri(bundlePath: dst, log: log) } else { log("跳过 der.pri（步骤开关已关）") }
+            return commit(slot: slot, mccmnc: m, bundlePath: dst, options: options, log: log)
+        } else {
+            log("跳过换 bundle（用系统原版 bundle）")
+            return commit(slot: slot, mccmnc: m, bundlePath: nil, options: options, log: log)
+        }
     }
 
     // MARK: - 手动替换
