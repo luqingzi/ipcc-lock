@@ -49,6 +49,17 @@ struct ContentView: View {
                     }
                 }
 
+                Section("步骤开关（分步排查）") {
+                    Toggle("改 overrides 四键（5G / VoNR 开关）", isOn: $model.optOverrides)
+                    Toggle("改 der.pri（频段限制 / 能力组）", isOn: $model.optDerPri)
+                    Toggle("写 Overlay（carrier_N 链接 + IMS 三字段）", isOn: $model.optOverlay)
+                    Toggle("QPE（Default.bundle + CarrierDefault 链接）", isOn: $model.optQPE)
+                    Toggle("锁目录（0555 + uchg）", isOn: $model.optLock)
+                    Text("全关 = 只把 symlink 换到 x80 副本。一次只开一项，重启后看信号 / 通话 / 独立 5G。")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+
                 if model.mode == 0 {
                     Section {
                         Button {

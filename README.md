@@ -1,4 +1,4 @@
-# IPCCLock v2.4 — 有锁机 5G 运营商配置锁定工具
+# IPCCLock v2.8 — 有锁机 5G 运营商配置锁定工具
 
 用 Luqingzi 的 x80 基带数据包（iOS 27.3 / 24C69，CMCC_cn / Unicom_cn / ChinaTelecom_USIM_cn / CBN_cn 四个 bundle，已打开 5G SA / VoNR 开关），
 在「美版有锁 iPhone」上把对应卡槽的 Carrier Bundle 换成 / 指向这份数据，并改写 Overlay 的 IMS 注册域，最后把
@@ -7,6 +7,7 @@
 - 沙盒逃逸来自 [hotd0g](https://github.com/lostfnm/hotd0g)（© 2026 Simon Münch / lostfnm，GPL-3.0）。**v2.0 起把打过补丁的 `Hotd0gShim.{h,m}` 直接放进本仓库**（`IPCCLock/`），构建时不再从上游拉取。
 - 锁定流程按 LockIPCC27 的 7 步对齐（Carrier Bundles / BundleLinks / Overlay / QPE/Default.bundle）。
 - 图标：v2.0 新增 App 图标（`IPCCLock/Assets.xcassets`，1024×1024 PNG，无透明、无圆角）。
+- v2.8：把「一键锁定」拆成 5 个可勾选步骤（overrides 四键 / der.pri / Overlay / QPE / 锁目录），分步排查「信号格空、不能打电话」是哪一步引起的；全关 = 只把 symlink 换到 x80 副本。
 - v2.7：v2.6 证实 wireless 的 lasd*.db 能直接 open 读（SQLite 头）→ 恢复 SQLite dump（表名、行数、前 10 行）。
 - v2.6：修 v2.5 诊断在试读 wireless 时闪退（去掉了这段里的 SQLite 打开）；诊断结果同时写进「日志」，诊断标题改为显示版本号。
 - v2.5：wireless 的 grant 失败后仍直接 `open()` 试读那几个文件并打 errno（lstat 过得去，看看 read 行不行）。

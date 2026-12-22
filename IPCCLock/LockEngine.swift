@@ -68,6 +68,15 @@ enum LockEngine {
         ("中国广电", "46015"),
     ]
 
+    /// v2.8：分步开关（排查用）—— 每一项控制「一键锁定」流程里的一个步骤
+    struct Options {
+        var overrides = true   // 改 overrides 四键
+        var derPri = true      // 改 der.pri
+        var overlay = true     // 写 Overlay（carrier_N 链接 + IMS 三字段）
+        var qpe = true         // QPE: Default.bundle + CarrierDefault 链接
+        var lock = true        // 锁目录 0555 + uchg
+    }
+
     /// 5G 四键
     static let switchKeys = [
         "Enable5GStandaloneByDefault",
@@ -453,16 +462,20 @@ enum LockEngine {
 
     // MARK: - 写入的公共后半段：改链 + QPE + overlay + 锁定
 
-    private static func commit(slot: Int, mccmnc: String, bundlePath: String, log: (String) -> Void) -> Bool {
+    private static func commit(slot: Int, mccmnc: String, bundlePath: String, options: Options, log: (String) -> Void) -> Bool {
         saveOriginal(slot: slot)
         let link = bundleLinks + "/Carrier\(slot)Bundle.bundle"
         guard replaceSymlink(link: link, target: bundlePath, log: log) else { return false }
 
-        _ = installDefaultBundle(log: log)
+        if options.qpe {
+            _ = installDefaultBundle(log: log)
+        } else {
+            log("跳过 QPE（Default.bundle / CarrierDefault）")
+        }
 
         if mccmnc.isEmpty {
             log("跳过 Overlay（未知 MCCMNC）")
-        } else {
+        } else if options.overlay {
             if let ov = findOverlayFile(mccmnc: mccmnc) {
                 let plistLink = overlayDir + "/" + carrierPlistName(slot: slot)
                 _ = replaceSymlink(link: plistLink, target: ov, log: log)
@@ -470,14 +483,18 @@ enum LockEngine {
                 log("未找到 \(mccmnc) 的 Overlay 文件")
             }
             _ = updateOverlays(mccmnc: mccmnc, log: log)
+        } else {
+            log("跳过 Overlay（步骤开关已关）")
         }
 
-        return lockTree(log: log)
+        if options.lock { return lockTree(log: log) }
+        log("跳过锁目录（步骤开关已关）")
+        return true
     }
 
     // MARK: - 一键锁定
 
-    static func autoLock(slot: Int, carrierIndex: Int, log: (String) -> Void) -> Bool {
+    static func autoLock(slot: Int, carrierIndex: Int, options: Options = Options(), log: (String) -> Void) -> Bool {
         guard prepare(log: log) else { return false }
         _ = unlockTree(log: log)
         ensureDirs(log: log)
@@ -495,15 +512,15 @@ enum LockEngine {
         log("目标: \(bundle) (mccmnc \(m))")
 
         guard let dst = installBundle(named: bundle, log: log) else { return false }
-        _ = patchOverrides(bundlePath: dst, log: log)
-        _ = patchDerPri(bundlePath: dst, log: log)
+        if options.overrides { _ = patchOverrides(bundlePath: dst, log: log) } else { log("跳过 overrides 四键（步骤开关已关）") }
+        if options.derPri { _ = patchDerPri(bundlePath: dst, log: log) } else { log("跳过 der.pri（步骤开关已关）") }
 
-        return commit(slot: slot, mccmnc: m, bundlePath: dst, log: log)
+        return commit(slot: slot, mccmnc: m, bundlePath: dst, options: options, log: log)
     }
 
     // MARK: - 手动替换
 
-    static func manualLock(slot: Int, carrierIndex: Int, urls: [URL], log: (String) -> Void) -> Bool {
+    static func manualLock(slot: Int, carrierIndex: Int, options: Options = Options(), urls: [URL], log: (String) -> Void) -> Bool {
         guard prepare(log: log) else { return false }
         _ = unlockTree(log: log)
         ensureDirs(log: log)
@@ -564,11 +581,11 @@ enum LockEngine {
             }
         }
 
-        _ = patchOverrides(bundlePath: bundlePath, log: log)
-        _ = patchDerPri(bundlePath: bundlePath, log: log)
+        if options.overrides { _ = patchOverrides(bundlePath: bundlePath, log: log) } else { log("跳过 overrides 四键（步骤开关已关）") }
+        if options.derPri { _ = patchDerPri(bundlePath: bundlePath, log: log) } else { log("跳过 der.pri（步骤开关已关）") }
 
         if mccmnc.isEmpty { log("warning: 未确定 MCCMNC，Overlay 那步会跳过") }
-        return commit(slot: slot, mccmnc: mccmnc, bundlePath: bundlePath, log: log)
+        return commit(slot: slot, mccmnc: mccmnc, bundlePath: bundlePath, options: options, log: log)
     }
 
     // MARK: - 解锁

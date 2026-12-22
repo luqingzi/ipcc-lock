@@ -19,6 +19,13 @@ final class AppModel: ObservableObject {
     @Published var showPicker = false
     @Published var diagLines: [String] = []
 
+    // v2.8 分步开关（排查用）
+    @Published var optOverrides = true
+    @Published var optDerPri = true
+    @Published var optOverlay = true
+    @Published var optQPE = true
+    @Published var optLock = true
+
     private var loggerStarted = false
 
     func startLogger() {
@@ -56,13 +63,19 @@ final class AppModel: ObservableObject {
         }
     }
 
+    private func stepOptions() -> LockEngine.Options {
+        LockEngine.Options(overrides: optOverrides, derPri: optDerPri, overlay: optOverlay,
+                           qpe: optQPE, lock: optLock)
+    }
+
     func autoLock() {
         let slot = self.slot
         let ci = self.carrierIndex
+        let opt = stepOptions()
         run { [weak self] in
             guard let self = self else { return }
             self.append("=== 一键开启锁定 (卡\(slot)) ===")
-            let ok = LockEngine.autoLock(slot: slot, carrierIndex: ci) { self.append($0) }
+            let ok = LockEngine.autoLock(slot: slot, carrierIndex: ci, options: opt) { self.append($0) }
             self.append(ok ? "✔ 一键锁定完成" : "✘ 一键锁定失败")
         }
     }
@@ -71,10 +84,11 @@ final class AppModel: ObservableObject {
         let slot = self.slot
         let ci = self.carrierIndex
         let urls = self.picked
+        let opt = stepOptions()
         run { [weak self] in
             guard let self = self else { return }
             self.append("=== 手动替换并锁定 (卡\(slot)) ===")
-            let ok = LockEngine.manualLock(slot: slot, carrierIndex: ci, urls: urls) { self.append($0) }
+            let ok = LockEngine.manualLock(slot: slot, carrierIndex: ci, options: opt, urls: urls) { self.append($0) }
             self.append(ok ? "✔ 手动替换锁定完成" : "✘ 手动替换锁定失败")
         }
     }
